@@ -1,0 +1,15 @@
+.cookies/
+.env*
+*cookie*.txt
+__pycache__/
+*.py[cod]
+.venv/
+references/ops-log.md
+output/
+_work/
+*.mp3
+*.mp4
+*.m4a
+*.wav
+meta.json
+transcript.txt
