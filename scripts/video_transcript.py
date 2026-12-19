@@ -13,6 +13,7 @@ from __future__ import annotations
 import argparse
 import base64
 import json
+import math
 import mimetypes
 import os
 import re
@@ -23,6 +24,7 @@ import time
 import tempfile
 import urllib.error
 import urllib.request
+from urllib.parse import urlsplit
 from pathlib import Path
 
 PREF_LANGS = [
@@ -136,6 +138,38 @@ def ffprobe_duration(path: Path) -> float | None:
 # --------------------------------------------------------------------------- #
 # 元信息 / 字幕探测
 # --------------------------------------------------------------------------- #
+
+def podcast_page(src: str) -> tuple[str, dict]:
+    """Normalize shared Xiaoyuzhou links and supplement yt-dlp metadata."""
+    if not src.startswith(("https://", "http://")):
+        return src, {}
+    url = urlsplit(src)
+    match = re.fullmatch(r"/episode/([a-f0-9]{24})/?", url.path)
+    if url.hostname not in ("www.xiaoyuzhoufm.com", "xiaoyuzhoufm.com") or not match:
+        return src, {}
+    eid = match[1]
+    page = f"https://www.xiaoyuzhoufm.com/episode/{eid}"
+    fields = {"id": eid, "webpage_url": page}
+    try:
+        with urllib.request.urlopen(page, timeout=20) as response:
+            html = response.read().decode("utf-8")
+        data = html.split('__NEXT_DATA__"')[1].split(">", 1)[1].split("</script>")[0]
+        episode = json.loads(data)["props"]["pageProps"]["episode"]
+        if episode.get("eid") == eid:
+            audio = re.search(r'<meta property="og:audio" content="(https://media[.]xyzcdn[.]net/[^"]+)"', html)
+            if episode.get("isPrivateMedia") or episode.get("payType") not in (None, "FREE"):
+                raise Fail("该单集未标为公开免费，请使用获授权的本地音频。")
+            if audio:
+                fields["public_audio"] = audio.group(1)
+            fields.update({k: v for k, v in {
+                "title": episode.get("title"),
+                "duration": episode.get("duration"),
+                "channel": (episode.get("podcast") or {}).get("title"),
+            }.items() if v})
+    except (OSError, ValueError, IndexError, KeyError, TypeError, AttributeError):
+        log("· 无法补全小宇宙元数据，继续使用 yt-dlp")
+    return page, fields
+
 
 def probe_url(url: str, extra: list[str]) -> dict:
     cmd = yt_dlp_cmd() + ["--no-playlist", "--skip-download", "-J", url] + extra
@@ -598,9 +632,15 @@ def main() -> int:
     else:
         log("· 解析视频信息")
         try:
-            info = probe_url(src, extra)
+            src, podcast = podcast_page(src)
+            if podcast.get("public_audio") and podcast.get("title"):
+                info = podcast
+                resolver = "xiaoyuzhou"
+            else:
+                info = probe_url(src, extra)
+                info.update(podcast)
         except Fail as e:
-            if args.no_browser:
+            if args.no_browser or podcast:
                 raise
             fb = _browser_resolve(src, args.browser_profile, args.cookies)
             if not fb.get("ok"):
@@ -629,7 +669,8 @@ def main() -> int:
     if args.probe:
         est_chunks = 0
         if not sub and isinstance(duration, (int, float)) and duration:
-            est_chunks = int(duration // args.chunk) + 1
+            limit = min(duration, args.max_seconds or duration)
+            est_chunks = math.ceil(limit / args.chunk)
         print(json.dumps({
             "ok": True, "probe": True, "title": title, "duration": duration,
             "has_subtitles": bool(sub), "chosen": {"lang": sub[0], "auto": sub[1]} if sub else None,
@@ -685,6 +726,14 @@ def main() -> int:
         media = work / "media.m4a"
         if is_local:
             media = src_path
+        elif resolver == "xiaoyuzhou":
+            log("· 下载小宇宙公开音频")
+            try:
+                with urllib.request.urlopen(info["public_audio"], timeout=180) as response:
+                    with media.open("wb") as target:
+                        shutil.copyfileobj(response, target)
+            except OSError as exc:
+                raise Fail(f"小宇宙音频下载失败：{exc}") from exc
         elif media_override:
             log("· 下载媒体（浏览器直链）")
             import browser_fetch

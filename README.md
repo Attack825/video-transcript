@@ -67,3 +67,14 @@ python scripts/render_original.py "<目录>/transcript.txt" --verify "<目录>/o
 - `--probe` 仅探测。登录受限时可用 `--cookies-from-browser firefox` 或 `--cookies "<文件>"`。用 `python scripts/check_cookies.py "<文件>" --domain bilibili.com` 检查 Netscape 格式文件。
 - 抖音和小红书的浏览器回退需本机 Chrome 和 `python -m pip install websocket-client`，会使用浏览器配置。可加 `--no-browser` 禁用。图文流程见 [SKILL.md](SKILL.md)。
 - 完整参数见 `python scripts/video_transcript.py --help`。只处理有权访问的内容，妥善保管登录信息和转写结果。
+
+## 小宇宙播客
+
+支持公开免费单集。脚本移除分享参数，从页面读取节目名、标题、时长和公开音频链接。页面结构变化、缺少直链时会尝试 yt-dlp。付费或私密内容请使用有权处理的本地文件。
+
+```bash
+python scripts/video_transcript.py "https://www.xiaoyuzhoufm.com/episode/6ac77fd3e742e36efcbfdde6" --probe --asr local
+python scripts/video_transcript.py "https://www.xiaoyuzhoufm.com/episode/6ac77fd3e742e36efcbfdde6" --asr local --langs zh --keep-media --max-seconds 30 --out output/xiaoyuzhou
+```
+
+第二条下载整期并在本机试转前 30 秒。完整转写请去掉 `--max-seconds 30`，另选输出目录。使用百炼时将 `--asr local` 改成 `--asr aliyun`，音频将分片上传并可能计费。保留的音频位于单集目录下的 `_work/<本次运行目录>/media.m4a`，可直接作为下一次转写的输入，避免重复下载。
